@@ -36,8 +36,8 @@ func (g *Granter) RegistrationHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	if r.Method == http.MethodOptions {
 		w.Header().Set("Access-Control-Allow-Headers", "*")
-        return
-    }
+		return
+	}
 
 	if r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
 		w.WriteHeader(http.StatusUnsupportedMediaType)
@@ -61,18 +61,18 @@ func (g *Granter) RegistrationHandler(w http.ResponseWriter, r *http.Request) {
 	user := r.FormValue("user_principal")
 
 	service := r.FormValue("service_principal")
-	
+
 	common := r.FormValue("common_name")
 
 	// FIXME add support for multiple subject alternate names
 	san := r.FormValue("subject_alternate_names")
-	
-	id := data.ClientID {
-		ID: client,
-		Email: email,
-		UserPrincipalName: user,
-		ServicePrincipalName: service,
-		CommonName: common,
+
+	id := data.ClientID{
+		GUID:                  client,
+		Email:                 email,
+		UserPrincipalName:     user,
+		ServicePrincipalName:  service,
+		CommonName:            common,
 		SubjectAlternateNames: []string{san},
 	}
 
@@ -88,8 +88,8 @@ func (g *Granter) MetadataHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	if r.Method == http.MethodOptions {
 		w.Header().Set("Access-Control-Allow-Headers", "*")
-        return
-    }
+		return
+	}
 
 	// return JSON representation of client id store
 	w.Header().Set("Content-Type", "application/json")

@@ -47,12 +47,12 @@ func NewPersistenceClient(cfg config.Config) Persistence {
 	// if err != nil {
 	//     fmt.Println("Failed to flush DB!")
 	// }
-	
+
 	return Persistence{
 		Client:  rdb,
 		Context: context.Background(),
 		cfg:     cfg,
-	} 
+	}
 }
 
 func (persist *Persistence) SetSigningRSAKeyPair(private *rsa.PrivateKey) error {
@@ -120,7 +120,7 @@ func (persist *Persistence) SetClientID(cid ClientID) error {
 		return err
 	}
 
-	err = persist.Client.Set(persist.Context, "client:"+cid.ID, result, 0).Err()
+	err = persist.Client.Set(persist.Context, "client:"+cid.GUID, result, 0).Err()
 	if err != nil {
 		return err
 	}
@@ -128,10 +128,10 @@ func (persist *Persistence) SetClientID(cid ClientID) error {
 	return nil
 }
 
-func (persist *Persistence) GetClientID(id string) (*ClientID, error) {
+func (persist *Persistence) GetClientID(guid string) (*ClientID, error) {
 	// unmarshal json gob bytes into struct: https://stackoverflow.com/questions/53697507/save-generic-struct-to-redis
 	var cid ClientID
-	result, err := persist.Client.Get(persist.Context, "client:"+id).Result()
+	result, err := persist.Client.Get(persist.Context, "client:"+guid).Result()
 	if err != nil {
 		return nil, err
 	}

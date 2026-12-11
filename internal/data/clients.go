@@ -3,6 +3,9 @@ package data
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"fmt"
+	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/redis/go-redis/v9"
@@ -12,16 +15,16 @@ import (
 
 // ClientStore acts as a simple in-memory client id datastore
 type ClientStore struct {
-	IDs     []ClientID   `json:"clients"`
+	IDs     []ClientID `json:"clients"`
 	Persist Persistence
-	
+
 	// WARNING: this was converted from literal to pointer value
-	mu      *sync.RWMutex
+	mu *sync.RWMutex
 }
 
 // ClientID represents an OAuth Client Identifier (user or application, created via registration)
 type ClientID struct {
-	ID                    string            `json:"id"`
+	GUID                  string            `json:"guid"`
 	Email                 string            `json:"email"`
 	UserPrincipalName     string            `json:"user_principal_name"`
 	ServicePrincipalName  string            `json:"service_principal_name"`
@@ -30,9 +33,17 @@ type ClientID struct {
 	Authorizations        map[string]string `json:"authorizations"`
 }
 
+// TODO implement
+func NewClientID() error {
+	// Generate GUID?
+	// Perform data validation (lowercase Common Name, SANs, etc.)
+	// FIXME Add to client ID store?
+	return nil
+}
+
 func NewClientStore(cfg config.Config) ClientStore {
 	return ClientStore{
-		IDs: make([]ClientID, 0),
+		IDs:     make([]ClientID, 0),
 		Persist: NewPersistenceClient(cfg),
 
 		// WARNING: this was converted from literal to pointer value
@@ -41,31 +52,61 @@ func NewClientStore(cfg config.Config) ClientStore {
 }
 
 // FIXME ensure client added is unique
-func (c *ClientStore) Add(id ClientID) {
+func (c *ClientStore) Add(cid ClientID) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.IDs = append(c.IDs, id)
+	for _, existingID := range c.IDs {
+		// GUID should be generated randomly, sanity check!
+		if cid.GUID == existingID.GUID {
+			return fmt.Errorf("client guid [%s] is not unique", cid.GUID)
+		}
+
+		// Ensure UPN is unique.
+		if cid.UserPrincipalName == existingID.UserPrincipalName {
+			return fmt.Errorf("user principal name [%s] is not unique", cid.UserPrincipalName)
+		}
+
+		// Ensure SPN is unique.
+		if cid.ServicePrincipalName == existingID.ServicePrincipalName {
+			return fmt.Errorf("service principal name [%s] is not unique", cid.ServicePrincipalName)
+		}
+
+		// Ensure Common Name is unique
+		if cid.CommonName == existingID.CommonName {
+			return fmt.Errorf("common name [%s] is not unique", cid.CommonName)
+		}
+
+		// Ensure SANs are unique and Common Name does not clash (watch wildcards!)
+		err := checkSANsUnique(cid, existingID)
+		if err != nil {
+			return err
+		}
+	}
+
+	// requested client ID passes uniqueness check, add to cache
+	c.IDs = append(c.IDs, cid)
+	return nil
 }
 
-func (c *ClientStore) Delete(id string) {
+func (c *ClientStore) Delete(guid string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	for i, v := range c.IDs {
-		if v.ID == id {
+		if v.GUID == guid {
 			c.IDs = append(c.IDs[:i], c.IDs[i+1:]...)
 			break
 		}
 	}
 }
 
-func (c *ClientStore) Contains(id string) bool {
+func (c *ClientStore) Contains(guid string) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
 	for _, v := range c.IDs {
-		if v.ID == id {
+		if v.GUID == guid {
 			return true
 		}
 	}
@@ -92,7 +133,7 @@ func (store *ClientStore) LoadWebPKCS12() ([]byte, error) {
 			return nil, err
 		}
 	}
-	
+
 	if err != nil {
 		return nil, err
 	}
@@ -128,4 +169,71 @@ func (store *ClientStore) LoadKeyPair() (*rsa.PrivateKey, error) {
 	}
 
 	return stored, nil
+}
+
+// FIXME: this helper function needs a test!
+func checkSANsUnique(requestedCID ClientID, existingCID ClientID) error {
+
+	// start by comparing SANS, ensure Common Name usage does not conflict
+	// ensure wildcard SANS on requested client ID do not clash with SANs on existing client ID
+	for _, rsan := range requestedCID.SubjectAlternateNames {
+		for _, esan := range existingCID.SubjectAlternateNames {
+			// First check 
+			if rsan == esan {
+				return fmt.Errorf("subject alternate name [%s] already exists", rsan)
+			}
+
+			if rsan == existingCID.CommonName {
+				return fmt.Errorf("subject alternate name [%s] already exists as common name", rsan)
+			}
+
+			// if current SAN contains a wildcard create regex and match
+			if strings.Contains(rsan, "*") {
+				// ex: *.test.com must become regex .*.test.com
+				match, err := regexp.MatchString("."+rsan, esan)
+				if err != nil {
+					return err
+				}
+
+				if match {
+					return fmt.Errorf("subject alternate name [%v] is already in use by [%v]", rsan, esan)
+				}
+
+				// check requested SAN against existing common names
+				match, err = regexp.MatchString("."+rsan, existingCID.CommonName)
+				if err != nil {
+					return err
+				}
+
+				if match {
+					return fmt.Errorf("subject alternate name [%v] is already in use by [%v]", rsan, existingCID.CommonName)
+				}
+			}
+
+			// checks if an existing issued certificate has a SAN under the desired wildcard SAN
+			if strings.Contains(esan, "*") {
+				// ex: *.test.com must become regex .*.test.com
+				match, err := regexp.MatchString("."+esan, rsan)
+				if err != nil {
+					return err
+				}
+
+				if match {
+					return fmt.Errorf("subject alternate name [%v] is already in use by [%v]", rsan, esan)
+				}
+
+				// ensure that the requested Common Name is not covered under an existing SAN
+				match, err = regexp.MatchString("."+esan, requestedCID.CommonName)
+				if err != nil {
+					return err
+				}
+
+				if match {
+					return fmt.Errorf("common name [%v] is already in use by [%v]", requestedCID.CommonName, esan)
+				}
+			}
+		}
+	}
+
+	return nil
 }
