@@ -44,41 +44,43 @@ func (g *Granter) RegistrationHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// read mandatory form values
-	client := r.FormValue("client_id")
-	if client == "" {
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-
+	// read mantatory form values
 	email := r.FormValue("email")
 	if email == "" {
 		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("email address must be specified when registering a new identity"))
 		return
 	}
 
-	// read optional form values
-	user := r.FormValue("user_principal")
-
-	service := r.FormValue("service_principal")
-
 	common := r.FormValue("common_name")
-
-	// FIXME add support for multiple subject alternate names
-	san := r.FormValue("subject_alternate_names")
-
-	id := data.ClientID{
-		GUID:                  client,
-		Email:                 email,
-		UserPrincipalName:     user,
-		ServicePrincipalName:  service,
-		CommonName:            common,
-		SubjectAlternateNames: []string{san},
+	if common == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("common name must be specified when registering a new identity"))
+		return
 	}
 
-	g.ClientStore.Add(id)
+	// read optional values
+	upn := r.FormValue("user_principal")
 
-	w.WriteHeader(http.StatusOK)
+	spn := r.FormValue("service_principal")
+
+	// get all SAN values from URL (ex: ?san=first.com&san=second.com)
+	query := r.URL.Query()
+	sans := query["san"]
+
+	id := data.NewClientID(email, upn, spn, common, sans)
+	err := g.ClientStore.Add(id)
+	if err != nil {
+		// FIXME expand error status when persistence unavailable
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte(err.Error()))
+		return
+	}
+
+	// convert newly registered client ID to JSON, currently ignores marshalling errors!
+	content, _ := json.Marshal(id)
+	
+	w.Write(content)
 }
 
 func (g *Granter) MetadataHandler(w http.ResponseWriter, r *http.Request) {

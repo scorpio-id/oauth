@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/scorpio-id/oauth/internal/config"
 	"github.com/scorpio-id/oauth/internal/tls"
@@ -26,19 +27,42 @@ type ClientStore struct {
 type ClientID struct {
 	GUID                  string            `json:"guid"`
 	Email                 string            `json:"email"`
-	UserPrincipalName     string            `json:"user_principal_name"`
-	ServicePrincipalName  string            `json:"service_principal_name"`
+	UserPrincipal         string            `json:"user_principal"`
+	ServicePrincipal      string            `json:"service_principal"`
 	CommonName            string            `json:"common_name"`
 	SubjectAlternateNames []string          `json:"subject_alternate_names"`
 	Authorizations        map[string]string `json:"authorizations"`
 }
 
-// TODO implement
-func NewClientID() error {
-	// Generate GUID?
-	// Perform data validation (lowercase Common Name, SANs, etc.)
-	// FIXME Add to client ID store?
-	return nil
+// TODO return error if validation fails
+func NewClientID(email, upn, spn, common string, sans []string) ClientID {
+	// generate v4 GUID
+	id := uuid.New()
+
+	// perform data validation (lowercase Common Name, SANs, etc.)
+	// TODO ensure email and common name are not blank
+	// TODO ensure SANs don't contain empty string
+	// TODO simple regex validation on email and FQDN (not 100% possible, but sanity check)
+	// TODO check UPN / SPN for proper configuired domain and supported protocol (ex: HTTP/...)
+	// TODO ensure Common Name and SANs are within PKI policy (may have to GET a PKI API for policy config)
+	email = strings.ToLower(strings.TrimSpace(email))
+	upn = strings.ToLower(strings.TrimSpace(upn))
+	spn = strings.ToLower(strings.TrimSpace(spn))
+	common = strings.ToLower(strings.TrimSpace(common))
+
+	for i := range sans {
+		sans[i] = strings.ToLower(strings.TrimSpace(sans[i]))
+	}
+	
+	return ClientID {
+		GUID: id.String(),
+		Email: email,
+		UserPrincipal: upn,
+		ServicePrincipal: spn,
+		CommonName: common,
+		SubjectAlternateNames: sans,
+		Authorizations: make(map[string]string),
+	}
 }
 
 func NewClientStore(cfg config.Config) ClientStore {
@@ -62,25 +86,27 @@ func (c *ClientStore) Add(cid ClientID) error {
 			return fmt.Errorf("client guid [%s] is not unique", cid.GUID)
 		}
 
-		// Ensure UPN is unique.
-		if cid.UserPrincipalName == existingID.UserPrincipalName {
-			return fmt.Errorf("user principal name [%s] is not unique", cid.UserPrincipalName)
-		}
-
-		// Ensure SPN is unique.
-		if cid.ServicePrincipalName == existingID.ServicePrincipalName {
-			return fmt.Errorf("service principal name [%s] is not unique", cid.ServicePrincipalName)
-		}
-
 		// Ensure Common Name is unique
 		if cid.CommonName == existingID.CommonName {
 			return fmt.Errorf("common name [%s] is not unique", cid.CommonName)
 		}
 
+		// Ensure UPN is unique.
+		if cid.UserPrincipal != "" && cid.UserPrincipal == existingID.UserPrincipal {
+			return fmt.Errorf("user principal name [%s] is not unique", cid.UserPrincipal)
+		}
+
+		// Ensure SPN is unique.
+		if cid.ServicePrincipal != "" &&cid.ServicePrincipal == existingID.ServicePrincipal {
+			return fmt.Errorf("service principal name [%s] is not unique", cid.ServicePrincipal)
+		}
+
 		// Ensure SANs are unique and Common Name does not clash (watch wildcards!)
-		err := checkSANsUnique(cid, existingID)
-		if err != nil {
-			return err
+		if len(cid.SubjectAlternateNames) != 0 {
+			err := checkSANsUnique(cid, existingID)
+				if err != nil {
+					return err
+				}
 		}
 	}
 
